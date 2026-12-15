@@ -74,8 +74,21 @@ internal class FloatingPointerHoverSelectController(
         scheduleInitialPreviewBoundsCache()
         applyPreviewBoundsFromCache()
         publishChrome()
-        // 主指在指针触摸层（一个小圆窗）里，第二根手指落到别处会命中下面的 App ——
-        // 必须自己挡一层全屏窗，才可能收到"又有一根手指按下"。
+        // 挡层**不在这里**挂：它是一层全屏可触摸、触摸全吞的窗口，而 begin() 只是
+        // "指针已拖出"，还没进入取词态。提前挂上会吃掉松手注入的点击 —— 表现就是
+        // 「松手点击并收起 + 悬停进入框选」同时开启时松手不点击（1.97 挡层能稳定补挂后暴露）。
+        // 真正需要挡第二根手指的时机是进入暂停/选区，见 onCursorPaused()。
+    }
+
+    /**
+     * 挂「第二根手指」挡层。
+     *
+     * 主指在指针触摸层（一个直径几十 px 的圆窗）里，第二根手指落到屏幕别处会命中下面的
+     * App。要在全屏任意位置感知"又有一根手指按下"，只能临时挂一层全屏可触摸窗口；
+     * 但这一层会吞掉所有落在它上面的触摸，包括无障碍注入的点击。所以只在取词态内挂，
+     * 与 [PickTouchGuard.disarm] 成对。
+     */
+    private fun armPickTouchGuard() {
         PickTouchGuard.arm(
             owner = this,
             context = SlideIndexAccessibilityService.accessibilityInstance(),
@@ -168,6 +181,7 @@ internal class FloatingPointerHoverSelectController(
         val anchor = pickAnchor
         selectionStart = anchor
         paused = true
+        armPickTouchGuard()
         val bounds = FloatBallPreviewBoundsCache.hitTestAt(anchor.x, anchor.y)
         if (bounds != null) {
             selectionPreviewBounds = bounds
@@ -198,6 +212,7 @@ internal class FloatingPointerHoverSelectController(
         selectionStart = null
         selectionPreviewBounds = null
         cancelPauseTimer()
+        PickTouchGuard.disarm(this)
         invalidateBoundsLookup()
         PickPrefetchCache.invalidate()
         val anchor = pickAnchor
